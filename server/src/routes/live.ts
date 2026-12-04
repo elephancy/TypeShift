@@ -296,19 +296,18 @@ async function cleanupRaceRoomsInDatabase(): Promise<void> {
   await pool.query(
     `UPDATE race_rooms rr
         SET host_player_id = next_host.id
-       FROM LATERAL (
-         SELECT rp.id
+       FROM (
+         SELECT DISTINCT ON (rp.room_id) rp.room_id, rp.id
            FROM race_players rp
-          WHERE rp.room_id = rr.id
-          ORDER BY rp.created_at ASC
-          LIMIT 1
+          ORDER BY rp.room_id, rp.created_at ASC
        ) AS next_host
-      WHERE NOT EXISTS (
-        SELECT 1
-          FROM race_players hp
-         WHERE hp.room_id = rr.id
-           AND hp.id = rr.host_player_id
-      )`,
+      WHERE next_host.room_id = rr.id
+        AND NOT EXISTS (
+          SELECT 1
+            FROM race_players hp
+           WHERE hp.room_id = rr.id
+             AND hp.id = rr.host_player_id
+        )`,
   );
 
   await pool.query(

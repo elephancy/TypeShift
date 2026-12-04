@@ -136,6 +136,18 @@ test("challenge flow accepts a valid daily score and exposes it on the board", a
     );
     assert.equal(seasonBoard.status, 200);
     assert.ok(seasonBoard.body.entries.some((entry) => entry.username === username));
+
+    const race = await requestJson<{ roomId: string; playerId: string }>(
+      baseUrl,
+      "/api/v1/race/create",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "PilotOne", mode: "time" }),
+      },
+    );
+    assert.equal(race.status, 201);
+    assert.ok(race.body.roomId);
   });
 });
 
