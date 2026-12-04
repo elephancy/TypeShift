@@ -129,6 +129,13 @@ test("challenge flow accepts a valid daily score and exposes it on the board", a
     );
     assert.equal(board.status, 200);
     assert.ok(board.body.entries.some((entry) => entry.username === username));
+
+    const seasonBoard = await requestJson<{ entries: Array<{ username: string }> }>(
+      baseUrl,
+      "/api/v1/season/leaderboard?limit=15",
+    );
+    assert.equal(seasonBoard.status, 200);
+    assert.ok(seasonBoard.body.entries.some((entry) => entry.username === username));
   });
 });
 

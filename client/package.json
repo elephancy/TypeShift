@@ -7,7 +7,7 @@
     "dev": "next dev",
     "clean:next": "node scripts/clean-next.mjs",
     "prebuild": "npm run clean:next",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "node .next/standalone/client/server.js",
     "test": "node --require ../scripts/register-geteuid.cjs --import tsx --test \"src/**/*.test.ts\" && tsc -p tsconfig.json --noEmit",
     "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --require ../scripts/register-geteuid.cjs --import tsx --test --experimental-test-coverage --test-reporter=spec --test-reporter=lcov --test-reporter-destination=stdout --test-reporter-destination=coverage/lcov.info \"src/**/*.test.ts\" && tsc -p tsconfig.json --noEmit",
