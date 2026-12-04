@@ -422,9 +422,7 @@ async function parseJson<T>(response: Response): Promise<T> {
       if (body.error) {
         errorMessage = body.error;
       }
-    } catch (_error) {
-      // no-op
-    }
+    } catch (_error) {}
     throw new ApiError(response.status, errorMessage);
   }
   return (await response.json()) as T;

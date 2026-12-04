@@ -5,7 +5,12 @@ loadDotEnv();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  HOST: z.string().min(1).default("127.0.0.1"),
+  REPLAY_STORAGE_DIR: z.string().min(1).optional(),
+  TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
+  ADMIN_HANDLES: z.string().default(""),
+  BOT_SEED_TOKEN: z.string().trim().transform((value) => value || undefined).optional().pipe(z.string().min(8).optional()),
   DATABASE_URL: z.string().min(1).default("postgres://postgres:postgres@127.0.0.1:5432/typeshift"),
   DATABASE_SSL: z
     .string()
@@ -17,7 +22,7 @@ const envSchema = z.object({
     .default("dev-only-secret-change-this-before-production-123456"),
   CORS_ORIGINS: z
     .string()
-    .default("http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"),
+    .default("http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).optional(),
   ALLOW_IN_MEMORY_FALLBACK: z
@@ -75,6 +80,8 @@ const strictMutationOrigin = parsed.STRICT_MUTATION_ORIGIN ?? true;
 
 export const config = {
   ...parsed,
+  replayStorageDir: parsed.REPLAY_STORAGE_DIR || (parsed.NODE_ENV === "production" ? "/data/replays" : ".replays"),
+  adminHandles: new Set(parsed.ADMIN_HANDLES.toLowerCase().split(",").map((handle) => handle.trim()).filter(Boolean)),
   METRICS_ENABLED: metricsEnabled,
   corsOrigins,
   allowInMemoryFallback,

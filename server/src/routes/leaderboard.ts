@@ -9,7 +9,7 @@ import {
 } from "../db/inMemory.js";
 import { pool } from "../db/pool.js";
 import { isDatabaseOnline } from "../db/state.js";
-import { emitWebhookEvent } from "./platform.js";
+import { getAuthedAccount, emitWebhookEvent } from "./platform.js";
 import { modeSchema } from "../types.js";
 import {
   extractBearerToken,
@@ -144,7 +144,13 @@ router.post("/leaderboard/submit", async (req, res, next) => {
 
     const fingerprint = getRequestFingerprint(req);
     const scoreId = randomUUID();
-    const username = normalizeUsername(payload.username);
+    const accountToken = req.get("x-account-token");
+    const account = accountToken ? await getAuthedAccount(req, accountToken) : null;
+    if ((accountToken || payload.certified) && !account) return res.status(401).json({ error: "Invalid account session" });
+    if (account && account.handle.toLowerCase() !== normalizeUsername(payload.username).toLowerCase()) {
+      return res.status(403).json({ error: "Score username does not match your account" });
+    }
+    const username = account?.handle ?? normalizeUsername(payload.username);
 
     if (!isDatabaseOnline()) {
       const consumed = consumeMemorySession({
@@ -220,9 +226,10 @@ router.post("/leaderboard/submit", async (req, res, next) => {
 
       const insertResult = await client.query(
         `INSERT INTO scores (
-           id, session_id, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, certified, client_version, telemetry
+           id, session_id, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, certified, client_version, telemetry,
+           account_id, live_session_id
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $2::text::uuid
          )`,
         [
           scoreId,
@@ -238,6 +245,7 @@ router.post("/leaderboard/submit", async (req, res, next) => {
           payload.certified,
           payload.clientVersion ?? null,
           payload.telemetry ?? null,
+          account?.id ?? null,
         ],
       );
 
@@ -246,12 +254,12 @@ router.post("/leaderboard/submit", async (req, res, next) => {
         return res.status(500).json({ error: "Failed to persist score" });
       }
 
-      if (payload.certified) {
+      if (payload.certified && account) {
         await client.query(
           `UPDATE accounts
               SET verified_runs = verified_runs + 1
-            WHERE handle_normalized = $1`,
-          [username.toLowerCase()],
+            WHERE id = $1`,
+          [account.id],
         );
       }
 

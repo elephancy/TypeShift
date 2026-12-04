@@ -20,7 +20,6 @@ const allowedMethods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD",
 const createHttpLogger = pinoHttp as unknown as typeof import("pino-http").default;
 
 function rateLimitKey(req: Request): string {
-  // Normalize IPv6 and forwarded IP handling the way express-rate-limit expects.
   const ip = ipKeyGenerator(req.ip ?? "0.0.0.0");
   return hashClientValue(ip);
 }
@@ -35,15 +34,7 @@ function isSecureRequest(req: Request): boolean {
   if (config.NODE_ENV !== "production" && isLoopback) {
     return true;
   }
-  if (req.secure) {
-    return true;
-  }
-  const forwardedProto = req.get("x-forwarded-proto");
-  if (!forwardedProto) {
-    return false;
-  }
-  const primaryProto = forwardedProto.split(",")[0]?.trim().toLowerCase();
-  return primaryProto === "https";
+  return req.secure;
 }
 
 export function createApp(logger: pino.Logger) {
@@ -88,7 +79,9 @@ export function createApp(logger: pino.Logger) {
   });
 
   app.use((req, res, next) => {
-    if (config.enforceHttps && !isSecureRequest(req)) {
+    const healthProbe = req.method === "GET" &&
+      ["/api/health", "/api/health/live", "/api/health/ready"].includes(req.path);
+    if (!healthProbe && config.enforceHttps && !isSecureRequest(req)) {
       return res.status(426).json({ error: "HTTPS is required" });
     }
     return next();
@@ -106,7 +99,7 @@ export function createApp(logger: pino.Logger) {
         return callback(new Error("Origin not allowed by CORS"));
       },
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Metrics-Token"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Metrics-Token", "X-Account-Token", "X-Bot-Seed-Token"],
       maxAge: 86_400,
       credentials: false,
     }),
@@ -226,6 +219,13 @@ export function createApp(logger: pino.Logger) {
   });
 
   app.use("/api", globalLimiter);
+  app.use(["/api/v1/account/register", "/api/v1/account/login"], rateLimit({
+    windowMs: 60_000,
+    limit: config.NODE_ENV === "production" ? 15 : 60,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+  }));
   app.use("/api/v1/session/init", sessionInitLimiter);
   app.use("/api/v1/leaderboard/submit", submitLimiter);
   app.use("/api/v1/challenge/submit", submitLimiter);
@@ -263,6 +263,12 @@ export function createApp(logger: pino.Logger) {
     return res.send(renderPrometheusMetrics());
   });
 
+  app.use("/api/v1", (_req, res, next) => {
+    if (!isDatabaseOnline() && !config.allowInMemoryFallback) {
+      return res.status(503).json({ error: "Database unavailable" });
+    }
+    return next();
+  });
   app.use("/api/v1", leaderboardRouter);
   app.use("/api/v1", liveRouter);
   app.use("/api/v1", challengeRouter);

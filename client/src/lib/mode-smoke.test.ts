@@ -4,7 +4,7 @@ import test from "node:test";
 import { generateCodePrompt } from "./code-prompts";
 import { buildDictionaryPool } from "./dictionary";
 import { GAME_MODES, MODE_META, modeFromSlug, pathForMode } from "./game-modes";
-import { MODE_VALUES } from "./server/types";
+import { MODE_VALUES } from "../../../server/src/types";
 
 const largeWords = readFileSync(new URL("../../public/data/english-2-12.txt", import.meta.url), "utf8")
   .trim()

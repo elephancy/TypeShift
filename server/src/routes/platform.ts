@@ -16,11 +16,14 @@ import {
   hashClientValue,
   normalizeUsername,
   passwordMeetsPolicy,
+  safeTokenCompare,
   signAccountToken,
   usernameMeetsPolicy,
   verifyAccountToken,
   verifyPasswordHash,
 } from "../lib/security.js";
+import { queueReplayDeletions, readReplay, writeReplay } from "../lib/replays.js";
+import { verifyTurnstile } from "../lib/turnstile.js";
 import { modeSchema, type Mode } from "../types.js";
 
 interface MemoryAccount {
@@ -119,11 +122,13 @@ const registerSchema = z.object({
   handle: z.string().trim().min(2).max(24).refine(usernameMeetsPolicy, "Invalid handle"),
   password: z.string().min(10).max(128),
   locale: z.string().trim().min(2).max(12).default("en"),
+  turnstileToken: z.string().trim().max(2048).optional(),
 });
 
 const loginSchema = z.object({
   handle: z.string().trim().min(2).max(24),
   password: z.string().min(1).max(128),
+  turnstileToken: z.string().trim().max(2048).optional(),
 });
 
 const passwordChangeSchema = z.object({
@@ -264,10 +269,10 @@ async function createAccountSession(input: {
   };
 }
 
-async function getAuthedAccount(
+export async function getAuthedAccount(
   req: Request,
+  token = extractBearerToken(req.get("authorization")),
 ): Promise<{ id: string; handle: string; rating: number; sessionId: string } | null> {
-  const token = extractBearerToken(req.get("authorization"));
   if (!token) return null;
   const verified = verifyAccountToken(token);
   if (!verified) return null;
@@ -285,6 +290,7 @@ async function getAuthedAccount(
        FROM accounts a
        JOIN account_sessions s ON s.account_id = a.id
       WHERE a.id = $1
+        AND a.deleted_at IS NULL
         AND s.id = $2
         AND s.revoked_at IS NULL
         AND s.expires_at > NOW()`,
@@ -515,6 +521,178 @@ export async function emitWebhookEvent(
 
 const router = Router();
 
+const botSeedModes: Mode[] = ["time", "quote", "pulse", "relay", "code", "meteor"];
+const botSeedHandles = [
+  "NovaKeys",
+  "DashPilot",
+  "MiraByte",
+  "OrbitLane",
+  "EchoVale",
+  "PixelRook",
+  "JunoShift",
+  "VectorKai",
+  "RileyRun",
+  "TaroType",
+  "MossSignal",
+  "ZedTempo",
+  "IvySyntax",
+  "KodaFlux",
+  "RuneCaps",
+];
+
+function seededBotScore(handle: string, botIndex: number, mode: Mode, modeIndex: number, nowMs: number) {
+  const baseline = 43 + botIndex * 1.7 + modeIndex * 2.9;
+  const accuracy = Math.min(99.4, 91.5 + ((botIndex * 7 + modeIndex * 3) % 70) / 10);
+  const wpm = Number((baseline + ((botIndex + modeIndex) % 4) * 1.4).toFixed(1));
+  const raw = Number((wpm + 4.5 + (modeIndex % 3) * 1.1).toFixed(1));
+  const errors = Math.max(0, Math.round((100 - accuracy) / 2));
+  const durationMs = mode === "quote" ? 75_000 + botIndex * 850 : 60_000;
+  return {
+    id: `seed-bot-${handle.toLowerCase()}-${mode}`,
+    sessionId: `seed-bot-session-${handle.toLowerCase()}-${mode}`,
+    accountId: null,
+    username: handle,
+    mode,
+    wpm,
+    raw,
+    accuracy: Number(accuracy.toFixed(1)),
+    errors,
+    streak: Math.max(8, Math.round((wpm * accuracy) / 120)),
+    durationMs,
+    certified: false,
+    clientVersion: "seed-bot-v1",
+    telemetry: {
+      typedChars: Math.round((raw * durationMs) / 12_000),
+      correctChars: Math.round((wpm * accuracy * durationMs) / 1_200_000),
+      wrongChars: errors,
+      avgKeyIntervalMs: Math.max(55, Math.round(240 - wpm * 1.8)),
+      burstKps: Number((5.2 + modeIndex * 0.35).toFixed(2)),
+      idleRatio: Number((0.06 + (botIndex % 5) * 0.015).toFixed(2)),
+      source: "seed-bot",
+    },
+    createdAtMs: nowMs - (botIndex * botSeedModes.length + modeIndex) * 4_200_000,
+  };
+}
+
+const adminPage = z.object({
+  query: z.string().trim().max(80).default(""),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+const adminLeaderboardPage = adminPage.extend({
+  mode: z.union([modeSchema, z.literal("all")]).default("all"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+router.use("/admin", async (req, res, next) => {
+  const account = await getAuthedAccount(req);
+  if (!account) return res.status(401).json({ error: "Unauthorized" });
+  if (!config.adminHandles.has(account.handle.toLowerCase())) {
+    return res.status(403).json({ error: "Admin access required" });
+  }
+  if (!isDatabaseOnline()) return res.status(503).json({ error: "Database unavailable" });
+  res.locals.adminId = account.id;
+  return next();
+});
+
+router.get("/admin/users", async (req, res) => {
+  const parsed = adminPage.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid user search" });
+  const result = await pool.query(
+    `SELECT id, handle, rating, locale, verified_runs AS "verifiedRuns", created_at AS "createdAt",
+            deleted_at AS "deletedAt",
+            (SELECT count(*)::int FROM account_sessions WHERE account_id = a.id) AS "sessionCount",
+            (SELECT count(*)::int FROM scores WHERE account_id = a.id) AS "scoreCount",
+            (SELECT count(*)::int FROM challenge_scores WHERE account_id = a.id) AS "challengeScoreCount",
+            (SELECT count(*)::int FROM shared_replays WHERE account_id = a.id) AS "replayShareCount",
+            (SELECT count(*)::int FROM webhook_endpoints WHERE account_id = a.id) AS "webhookCount"
+       FROM accounts a
+      WHERE strpos(handle_normalized, lower($1)) > 0
+      ORDER BY created_at DESC, id LIMIT $2`,
+    [parsed.data.query, parsed.data.limit],
+  );
+  return res.json({ users: result.rows });
+});
+
+router.delete("/admin/users/:id", async (req, res) => {
+  if (req.params.id === res.locals.adminId) {
+    return res.status(422).json({ error: "Use account settings to delete your own account" });
+  }
+  const parsed = deleteAccountSchema.safeParse(req.body);
+  if (!parsed.success || !z.string().uuid().safeParse(req.params.id).success) {
+    return res.status(400).json({ error: "Invalid account deletion payload" });
+  }
+  const result = await pool.query<{ handle: string }>("SELECT handle FROM accounts WHERE id = $1", [req.params.id]);
+  const account = result.rows[0];
+  if (!account) return res.status(404).json({ error: "Account not found" });
+  if (normalizeHandle(parsed.data.confirmHandle).normalized !== normalizeHandle(account.handle).normalized) {
+    return res.status(422).json({ error: "Handle confirmation does not match" });
+  }
+  await deleteDatabaseAccount({ id: req.params.id, handle: account.handle });
+  return res.json({ ok: true, deleted: true });
+});
+
+router.get("/admin/leaderboard", async (req, res) => {
+  const parsed = adminLeaderboardPage.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid score search" });
+  const result = await pool.query(
+    `SELECT id, session_id AS "sessionId", account_id AS "accountId", username, mode, wpm, raw, accuracy,
+            errors, streak, duration_ms AS "durationMs", certified, created_at AS "createdAt"
+       FROM scores
+      WHERE ($1 = 'all' OR mode = $1) AND strpos(lower(username), lower($2)) > 0
+      ORDER BY wpm DESC, accuracy DESC, raw DESC, created_at ASC, id LIMIT $3`,
+    [parsed.data.mode, parsed.data.query, parsed.data.limit],
+  );
+  return res.json({ entries: result.rows });
+});
+
+router.delete("/admin/leaderboard/:id", async (req, res) => {
+  const result = await pool.query("DELETE FROM scores WHERE id = $1", [req.params.id]);
+  if (!result.rowCount) return res.status(404).json({ error: "Leaderboard score not found" });
+  return res.json({ ok: true, deleted: true });
+});
+
+router.post("/admin/seed-bots", async (req, res) => {
+  if (!safeTokenCompare(config.BOT_SEED_TOKEN, req.get("x-bot-seed-token"))) {
+    return res.status(401).json({ error: "Seed access requires bot seed token" });
+  }
+  const parsed = z.object({
+    botCount: z.number().int().min(1).max(botSeedHandles.length).default(12),
+    modes: z.array(modeSchema).min(1).max(6).default(botSeedModes),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid seed configuration" });
+
+  const handles = botSeedHandles.slice(0, parsed.data.botCount);
+  const modes = [...new Set(parsed.data.modes)];
+  const now = Date.now();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const [botIndex, handle] of handles.entries()) {
+      for (const [modeIndex, mode] of modes.entries()) {
+        const score = seededBotScore(handle, botIndex, mode, modeIndex, now);
+        await client.query(
+          `INSERT INTO scores (
+             id, session_id, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, client_version, telemetry, created_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+           ON CONFLICT (id) DO UPDATE SET
+             wpm = EXCLUDED.wpm, raw = EXCLUDED.raw, accuracy = EXCLUDED.accuracy, errors = EXCLUDED.errors,
+             streak = EXCLUDED.streak, duration_ms = EXCLUDED.duration_ms, telemetry = EXCLUDED.telemetry,
+             created_at = EXCLUDED.created_at`,
+          [score.id, score.sessionId, handle, mode, score.wpm, score.raw, score.accuracy, score.errors,
+            score.streak, score.durationMs, score.clientVersion, score.telemetry, new Date(score.createdAtMs)],
+        );
+      }
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  return res.json({ ok: true, bots: handles.length, modes, rows: handles.length * modes.length, handles });
+});
+
 router.post("/account/register", async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
@@ -527,6 +705,8 @@ router.post("/account/register", async (req, res, next) => {
       });
     }
 
+    const captcha = await verifyTurnstile(parsed.data.turnstileToken, req.ip);
+    if (captcha) return res.status(captcha.status).json({ error: captcha.error });
     const normalized = normalizeHandle(parsed.data.handle);
     const password = createPasswordHash(parsed.data.password);
 
@@ -604,6 +784,8 @@ router.post("/account/login", async (req, res, next) => {
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid login payload" });
     }
+    const captcha = await verifyTurnstile(parsed.data.turnstileToken, req.ip);
+    if (captcha) return res.status(captcha.status).json({ error: captcha.error });
     const normalized = normalizeHandle(parsed.data.handle).normalized;
 
     if (!isDatabaseOnline()) {
@@ -629,7 +811,7 @@ router.post("/account/login", async (req, res, next) => {
     const result = await pool.query(
       `SELECT id, handle, password_hash, password_salt, rating, locale, verified_runs, created_at
          FROM accounts
-        WHERE handle_normalized = $1`,
+        WHERE handle_normalized = $1 AND deleted_at IS NULL`,
       [normalized],
     );
     if (result.rowCount !== 1) {
@@ -933,7 +1115,8 @@ router.post("/account/password", async (req, res, next) => {
     await pool.query(
       `UPDATE accounts
           SET password_hash = $2,
-              password_salt = $3
+              password_salt = $3,
+              updated_at = NOW()
         WHERE id = $1`,
       [account.id, nextPassword.hash, nextPassword.salt],
     );
@@ -959,6 +1142,7 @@ router.get("/account/export", async (req, res, next) => {
     }
     if (!isDatabaseOnline()) {
       const preferences = memoryPreferences.get(account.id) ?? {};
+      const profile = memoryAccountsById.get(account.id);
       const sessions = [...memoryAccountSessions.values()]
         .filter((session) => session.accountId === account.id)
         .map((session) => ({
@@ -973,7 +1157,10 @@ router.get("/account/export", async (req, res, next) => {
       const webhooks = [...memoryWebhooks.values()].filter((entry) => entry.accountId === account.id);
       return res.json({
         exportedAt: new Date().toISOString(),
-        account: memoryAccountsById.get(account.id),
+        account: profile && {
+          id: profile.id, handle: profile.handle, rating: profile.rating, locale: profile.locale,
+          verifiedRuns: profile.verifiedRuns, createdAt: profile.createdAt,
+        },
         preferences,
         sessions,
         replayShares,
@@ -1000,7 +1187,7 @@ router.get("/account/export", async (req, res, next) => {
           [account.id],
         ),
         pool.query(
-          `SELECT id, mode, title, replay, is_public, created_at
+          `SELECT id, mode, title, replay, replay_key, is_public, created_at
              FROM shared_replays
             WHERE account_id = $1
             ORDER BY created_at DESC`,
@@ -1016,18 +1203,18 @@ router.get("/account/export", async (req, res, next) => {
         pool.query(
           `SELECT id, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, certified, created_at
              FROM scores
-            WHERE username = $1
+            WHERE account_id = $1 OR (account_id IS NULL AND username = $2)
             ORDER BY created_at DESC
             LIMIT 5000`,
-          [account.handle],
+          [account.id, account.handle],
         ),
         pool.query(
           `SELECT id, challenge_date, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, points, created_at
              FROM challenge_scores
-            WHERE username = $1
+            WHERE account_id = $1 OR (account_id IS NULL AND username = $2)
             ORDER BY created_at DESC
             LIMIT 5000`,
-          [account.handle],
+          [account.id, account.handle],
         ),
       ]);
 
@@ -1036,7 +1223,10 @@ router.get("/account/export", async (req, res, next) => {
       account: accountResult.rows[0] ?? null,
       preferences: (accountResult.rows[0]?.preferences as Record<string, unknown> | null) ?? {},
       sessions: sessionsResult.rows,
-      replayShares: replayResult.rows,
+      replayShares: await Promise.all(replayResult.rows.map(async ({ replay_key, replay, ...row }) => ({
+        ...row,
+        replay: replay_key ? await readReplay(replay_key) : replay,
+      }))),
       webhooks: webhookResult.rows,
       scores: scoresResult.rows,
       challengeScores: challengeScoresResult.rows,
@@ -1045,6 +1235,35 @@ router.get("/account/export", async (req, res, next) => {
     return next(error);
   }
 });
+
+async function deleteDatabaseAccount(account: { id: string; handle: string }) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const locked = await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [account.id]);
+    if (locked.rowCount !== 1) throw new Error("Account deletion failed");
+    await client.query(`DELETE FROM scores WHERE account_id = $1 OR (account_id IS NULL AND username = $2)`, [account.id, account.handle]);
+    await client.query(`DELETE FROM challenge_scores WHERE account_id = $1 OR (account_id IS NULL AND username = $2)`, [account.id, account.handle]);
+    await queueReplayDeletions(client, account.id);
+    await client.query(
+      `DELETE FROM account_friend_requests WHERE from_account_id = $1 OR to_account_id = $1`,
+      [account.id],
+    );
+    await client.query(`DELETE FROM webhook_endpoints WHERE account_id = $1`, [account.id]);
+    await client.query(`DELETE FROM account_sessions WHERE account_id = $1`, [account.id]);
+    await client.query(`DELETE FROM account_preferences WHERE account_id = $1`, [account.id]);
+    const deleteAccountResult = await client.query(`DELETE FROM accounts WHERE id = $1`, [account.id]);
+    if (deleteAccountResult.rowCount !== 1) {
+      throw new Error("Account deletion failed");
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 router.delete("/account", async (req, res, next) => {
   try {
@@ -1101,30 +1320,7 @@ router.delete("/account", async (req, res, next) => {
       return res.json({ ok: true, deleted: true });
     }
 
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(`DELETE FROM scores WHERE username = $1`, [account.handle]);
-      await client.query(`DELETE FROM challenge_scores WHERE username = $1`, [account.handle]);
-      await client.query(`DELETE FROM shared_replays WHERE account_id = $1`, [account.id]);
-      await client.query(
-        `DELETE FROM account_friend_requests WHERE from_account_id = $1 OR to_account_id = $1`,
-        [account.id],
-      );
-      await client.query(`DELETE FROM webhook_endpoints WHERE account_id = $1`, [account.id]);
-      await client.query(`DELETE FROM account_sessions WHERE account_id = $1`, [account.id]);
-      await client.query(`DELETE FROM account_preferences WHERE account_id = $1`, [account.id]);
-      const deleteAccountResult = await client.query(`DELETE FROM accounts WHERE id = $1`, [account.id]);
-      if (deleteAccountResult.rowCount !== 1) {
-        throw new Error("Account deletion failed");
-      }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    await deleteDatabaseAccount(account);
 
     return res.json({ ok: true, deleted: true });
   } catch (error) {
@@ -1173,7 +1369,7 @@ router.post("/friends/request", async (req, res, next) => {
     }
 
     const targetResult = await pool.query(
-      `SELECT id FROM accounts WHERE handle_normalized = $1`,
+      `SELECT id FROM accounts WHERE handle_normalized = $1 AND deleted_at IS NULL`,
       [targetNormalized],
     );
     if (targetResult.rowCount !== 1) {
@@ -1513,14 +1709,15 @@ router.post("/duel/update", async (req, res, next) => {
 router.post("/replay/share", async (req, res, next) => {
   try {
     const account = await getAuthedAccount(req);
+    if (!account) return res.status(401).json({ error: "Replay sharing requires an account" });
     const parsed = replayShareSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid replay share payload" });
-    const replayId = crypto.randomBytes(6).toString("base64url");
+    const replayId = crypto.randomBytes(18).toString("base64url");
 
     if (!isDatabaseOnline()) {
       memoryReplayShares.set(replayId, {
         id: replayId,
-        accountId: account?.id ?? null,
+        accountId: account.id,
         mode: parsed.data.mode,
         title: parsed.data.title,
         replay: parsed.data.replay,
@@ -1533,10 +1730,11 @@ router.post("/replay/share", async (req, res, next) => {
       });
     }
 
+    const key = await writeReplay(replayId, parsed.data.replay);
     await pool.query(
-      `INSERT INTO shared_replays (id, account_id, mode, title, replay, is_public)
+      `INSERT INTO shared_replays (id, account_id, mode, title, replay_key, is_public)
        VALUES ($1, $2, $3, $4, $5, $6)`,
-      [replayId, account?.id ?? null, parsed.data.mode, parsed.data.title, parsed.data.replay, parsed.data.isPublic],
+      [replayId, account.id, parsed.data.mode, parsed.data.title, key, parsed.data.isPublic],
     );
     return res.status(201).json({
       id: replayId,
@@ -1559,7 +1757,7 @@ router.get("/replay/share/:id", async (req, res, next) => {
     }
 
     const result = await pool.query(
-      `SELECT id, account_id, mode, title, replay, is_public, created_at
+      `SELECT id, account_id, mode, title, replay, replay_key, is_public, created_at
          FROM shared_replays
         WHERE id = $1
           AND is_public = TRUE`,
@@ -1572,7 +1770,7 @@ router.get("/replay/share/:id", async (req, res, next) => {
       accountId: row.account_id,
       mode: row.mode,
       title: row.title,
-      replay: row.replay,
+      replay: row.replay_key ? await readReplay(row.replay_key) : row.replay,
       isPublic: row.is_public,
       createdAt: row.created_at,
     });

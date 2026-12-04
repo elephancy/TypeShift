@@ -983,7 +983,6 @@ export default function App() {
   const pathname = usePathname();
   const isDevEnvironment = process.env.NODE_ENV !== "production";
   const liveSocialEnabled = process.env.NEXT_PUBLIC_SOCIAL_LIVE_ENABLED !== "false";
-  const cloudflareOnly = process.env.NEXT_PUBLIC_CLOUDFLARE_ONLY === "true";
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const socialLaunchNote =
     "Live social systems are disabled by NEXT_PUBLIC_SOCIAL_LIVE_ENABLED for this environment.";
@@ -1192,9 +1191,7 @@ export default function App() {
     setRaceError(message ?? null);
     try {
       localStorage.removeItem(STORAGE_RACE_META);
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }
   const [infectedIndices, setInfectedIndices] = useState<number[]>([]);
   const [certifiedRun, setCertifiedRun] = useState(false);
@@ -1615,9 +1612,7 @@ export default function App() {
     }
     try {
       localStorage.setItem(STORAGE_PRIVACY_CONSENT, JSON.stringify(privacyConsent));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [privacyConsent]);
 
   useEffect(() => {
@@ -1628,9 +1623,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_THEME);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [canStoreComfortPrefs, theme]);
 
   useEffect(() => {
@@ -1679,9 +1672,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_FOCUS_PREFS);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [canStoreComfortPrefs, focusPrefs]);
 
   useEffect(() => {
@@ -1694,9 +1685,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_CIPHER_PREFS);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [canStoreComfortPrefs, cipherShift, cipherDirection]);
 
   useEffect(() => {
@@ -1706,9 +1695,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_PULSE_PREFS);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [canStoreComfortPrefs, pulseBpm]);
 
   useEffect(() => {
@@ -1719,9 +1706,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_ACCESSIBILITY);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [accessibilityPreset, canStoreComfortPrefs]);
 
   useEffect(() => {
@@ -1732,9 +1717,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_A11Y_PREFS);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [accessibilityPrefs, canStoreComfortPrefs]);
 
   useEffect(() => {
@@ -1744,41 +1727,31 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_SOUND_PACK);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [canStoreComfortPrefs, soundPack]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_WEAKNESS_MAP, JSON.stringify(weaknessMap));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [weaknessMap]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_STATS, JSON.stringify(keyStats));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [keyStats]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_GHOSTS, JSON.stringify(ghostRuns));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [ghostRuns]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_REPLAYS, JSON.stringify(replays.slice(0, 20)));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [replays]);
 
   useEffect(() => {
@@ -1787,9 +1760,7 @@ export default function App() {
         STORAGE_RACE_META,
         JSON.stringify({ raceName, roomId: raceRoomId, playerId: racePlayerId }),
       );
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [raceName, raceRoomId, racePlayerId]);
 
   useEffect(() => {
@@ -1799,9 +1770,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_ACCOUNT_TOKEN);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [accountToken]);
 
   useEffect(() => {
@@ -1811,17 +1780,13 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_ACCOUNT_PROFILE);
       }
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [accountProfile]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_ACCOUNT_PREFS, JSON.stringify(accountPrefs));
-    } catch (_error) {
-      // ignore storage write failures
-    }
+    } catch (_error) {}
   }, [accountPrefs]);
 
   useEffect(() => {
@@ -2831,9 +2796,7 @@ export default function App() {
       if (status.duel) {
         setActiveDuel(status.duel);
       }
-    } catch (_error) {
-      // no-op
-    }
+    } catch (_error) {}
   }
 
   async function refreshDuelState(): Promise<void> {
@@ -2845,9 +2808,7 @@ export default function App() {
     try {
       const payload = await fetchDuelState(accountToken, activeDuel.id);
       setActiveDuel(payload.duel);
-    } catch (_error) {
-      // no-op
-    }
+    } catch (_error) {}
   }
 
   async function pushDuelProgress(finished = false): Promise<void> {
@@ -2864,9 +2825,7 @@ export default function App() {
         finished,
       });
       setActiveDuel(payload.duel);
-    } catch (_error) {
-      // no-op
-    }
+    } catch (_error) {}
   }
 
   async function shareSelectedReplay(): Promise<void> {
@@ -2921,9 +2880,7 @@ export default function App() {
         ...(accountToken ? { token: accountToken } : {}),
       });
       setReplayShares(payload.entries);
-    } catch (_error) {
-      // no-op
-    }
+    } catch (_error) {}
   }
 
   async function refreshWebhooks(): Promise<void> {

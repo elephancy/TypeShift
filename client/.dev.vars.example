@@ -1,5 +1,0 @@
-NEXTJS_ENV=development
-JWT_SESSION_SECRET=replace-with-a-long-random-secret
-TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-METRICS_TOKEN=local-metrics-token
-BOT_SEED_TOKEN=local-bot-seed-token

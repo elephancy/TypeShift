@@ -1,168 +1,44 @@
 # TypeShift Station
 
-TypeShift is a Cloudflare-first typing game built on Next.js 16 and React 19. The published runtime is the `client/` app deployed to Cloudflare Workers via OpenNext, with D1 for core relational data, R2 for cache/backups, Turnstile for auth abuse protection, and Workers observability for logs and metrics.
+TypeShift is a Next.js typing game with an Express API, Postgres accounts and leaderboards, and replay files on a persistent volume. Play at [typeshift.elfeel.me](https://typeshift.elfeel.me/).
 
-Play the public game at [typeshift.elfeel.me](https://typeshift.elfeel.me/).
+## Local development
 
-## Current Launch Scope
+Run `docker compose up --build --wait` and open `http://localhost:3000`. The development stack publishes Postgres on loopback and proxies the web app’s `/api` requests to Express.
 
-Shipped for the Cloudflare launch:
-- solo play across all typing modes
-- local custom dictionaries without registration
-- global leaderboard sessions and score submission
-- daily challenge and seasonal ladder
-- account registration/login with Turnstile
-- account preferences, session management, password rotation, export, deletion
-- replay sharing for signed-in accounts
-- friend requests and friend list management
-- live race rooms
-- tournament brackets and spectator lookup
-- ranked and casual duel queue flows
-- webhook endpoint management
-- privacy/legal pages and aggregate analytics summary
+For hot reload, run `npm ci` and `docker compose up -d postgres`, then run `npm run dev -w server` and `npm run dev` in separate terminals. The web app listens on port 5173 and uses the API on port 4000. Copy `server/.env.example` to `server/.env` and `client/.env.example` to `client/.env.local` to override defaults. Leave the Turnstile site key unset for local sign-in without a Turnstile service.
 
-The current Worker API owns the production feature surface. The legacy Express server remains as reference code only.
+Run `npm test` for Node tests and client type checking, `python -m unittest` for migration tests, and `npm run build` for both applications. Set `TYPESHIFT_TEST_DATABASE_URL` to a disposable Postgres service where the test user can create and drop scratch databases to also run the migration integration tests.
 
-## Architecture
+## Hetzner deployment
 
-- `client/`: deployed app, Cloudflare Worker target
-- `client/app/api/v1/[...path]/route.ts`: Workers-native API surface
-- `client/cloudflare/d1/migrations/`: D1 schema
-- `client/wrangler.jsonc`: Worker bindings/config
-- `server/`: legacy Express/Postgres implementation kept as reference only, not part of production deploys
+Ops builds `deploy/Dockerfile.web` and `deploy/Dockerfile.api` from the repository root after CI passes. The web image listens on port 3000. The API listens on port 4000 and serves `/api/health` and `/api/health/ready`. Caddy routes `/api/*` directly to the API. Both images run as UID/GID 1000 on a read-only root with writable `/tmp`. The web image mounts its cache at `/app/.next/cache`.
 
-## Local Development
+- Supply the web build arguments listed in `deploy/Dockerfile.web`, including reviewed legal contact details, the public Turnstile site key, and any admin handles. Next.js freezes the public variables at build time.
+- Set `DATABASE_URL`, `JWT_SESSION_SECRET`, `CORS_ORIGINS`, and `TURNSTILE_SECRET_KEY` for the API. Set `ADMIN_HANDLES`, `BOT_SEED_TOKEN`, and `METRICS_TOKEN` for the corresponding admin and metrics endpoints. Set `METRICS_ENABLED=false` when metrics are unused.
+- Mount the `typeshift-replays` volume at `/data/replays` and make it writable by UID 1000. `REPLAY_STORAGE_DIR` defaults to this path in the API image.
+- Configure trusted HTTPS forwarding and outbound access to Turnstile verification and any configured webhook destinations. Verify registration, login, and webhook delivery from the production network during cutover.
+- Confirm the existing host Restic policy captures the Postgres logical dump and replay volume. Verify recovery from a snapshot before retiring the D1 and R2 rollback copies.
 
-Install everything from the repo root:
+## D1 and R2 cutover
+
+Take both exports during the same write freeze. Preserve the source exports and keep the JSON receipt private. Export R2 object keys as relative paths in a directory, with an empty directory for an empty bucket.
+
+Apply `server/schema.sql` to the destination with `psql -X -v ON_ERROR_STOP=1 --single-transaction -f server/schema.sql` using the target connection settings. Keep the API stopped while importing and checking the receipt. The importer needs Python 3, `psql`, `DATABASE_URL`, and write access to the replay volume as UID 1000. Use a Postgres role with permission to create a schema and read, lock, and insert into the destination tables.
 
 ```bash
-npm install
+python3 scripts/migrate_from_cloudflare.py \
+  --d1 /secure/export/typeshift.sql \
+  --r2 /secure/export/replays \
+  --replay-dir /data/replays > /secure/typeshift-migration-receipt.json
 ```
 
-Run the Next dev server:
+The importer accepts SQL dumps and SQLite database files. It checks all 15 application tables against the D1 reference and the deployed Postgres schema. It validates foreign keys and matches imported rows, including existing rows on retry. SQLite timestamps, booleans, JSON, and webhook event arrays become native Postgres values. Historical scores retain their textual IDs and session IDs, including sessions that expired before export.
 
-```bash
-npm run dev -- --host 127.0.0.1 --port 5174
-```
+D1 replay payloads become `shared/<id>.json` files, with the original replay IDs and visibility retained in Postgres. R2 objects keep their exported keys. The receipt includes Postgres row counts and a SHA-256 digest and byte count for every verified replay file. Equal rows and files are reused on retry. Conflicts abort the database transaction and leave previously verified files available for retry.
 
-Open `http://127.0.0.1:5174`.
+Start the API and check readiness, account login, the leaderboard, and a known public replay URL. Existing D1 password hashes work with the API. Existing Worker session tokens require sign-in again.
 
-Preview the Cloudflare worker build locally:
+## Dictionaries
 
-```bash
-npm run start -- --host 127.0.0.1 --port 8787
-```
-
-Smoke check the worker preview:
-
-```bash
-npm run smoke:check -- http://127.0.0.1:8787
-```
-
-## Environment
-
-Public env values for the Next app live in `client/.env.example`.
-
-Cloudflare local secret/binding development values live in `client/.dev.vars.example`.
-
-Important public variables:
-
-```env
-NEXT_PUBLIC_SITE_NAME=TypeShift Station
-NEXT_PUBLIC_SITE_URL=https://typeshift.dev
-NEXT_PUBLIC_CONTROLLER_NAME=TypeShift Station Demo Operator
-NEXT_PUBLIC_CONTACT_EMAIL=privacy@typeshift.dev
-NEXT_PUBLIC_CONTACT_ADDRESS=Germany
-NEXT_PUBLIC_SUPPORT_EMAIL=support@typeshift.dev
-NEXT_PUBLIC_DPO_EMAIL=
-NEXT_PUBLIC_LEGAL_LAST_UPDATED=March 8, 2026
-NEXT_PUBLIC_SCORE_RETENTION_DAYS=365
-NEXT_PUBLIC_TELEMETRY_RETENTION_DAYS=30
-NEXT_PUBLIC_TURNSTILE_SITE_KEY=your-turnstile-site-key
-NEXT_PUBLIC_SOCIAL_LIVE_ENABLED=true
-NEXT_PUBLIC_CLOUDFLARE_ONLY=true
-```
-
-Important worker secrets:
-
-```env
-JWT_SESSION_SECRET=replace-with-a-long-random-secret
-TURNSTILE_SECRET_KEY=replace-with-your-turnstile-secret
-METRICS_TOKEN=replace-with-a-private-admin-token
-BOT_SEED_TOKEN=replace-with-a-private-bot-seed-token
-```
-
-## Scripts
-
-- `npm run dev`: local Next dev server
-- `npm run test`: integration tests for the Workers-native API plus typecheck
-- `npm run build`: OpenNext Cloudflare build
-- `npm run preview:worker`: local Wrangler preview
-- `npm run deploy:worker`: build + deploy to Cloudflare Workers
-- `ACCOUNT_TOKEN=... BOT_SEED_TOKEN=... npm run seed:bots -- https://typeshift.elfeel.me`: add/update capped synthetic leaderboard rows
-- `npm run smoke:check -- <url>`: health and challenge smoke test
-
-## Dependency Security
-
-CI and production deployment run `npm audit --audit-level=high` before testing or deploying. Keep the lockfile committed.
-
-The override for `@node-minify/core@9.0.2` replaces its pinned `glob@10.3.3` with the compatible patched `10.5.0` for [GHSA-5j98-mcp5-4vw2](https://github.com/advisories/GHSA-5j98-mcp5-4vw2). It is scoped to this minifier version and can be removed once OpenNext no longer pulls that vulnerable pin. The supported Next/OpenNext/Wrangler versions now resolve patched sharp directly, without the old global sharp pin.
-
-## Deployment Notes
-
-The Cloudflare Worker build remains the primary production target:
-
-```bash
-npm run build
-npm run deploy:worker
-```
-
-For a Hetzner VPS, use the standard Next.js server build from `client/` behind your existing reverse proxy:
-
-```bash
-npm run build -w client
-npm run start -w client -- --hostname 127.0.0.1 --port 3000
-```
-
-The current production API expects Cloudflare-style bindings for D1/R2/Turnstile. Moving the full backend to Hetzner needs a storage migration, not just a different process manager.
-
-The repo includes:
-- `.github/workflows/ci.yml`: tests, worker build, local Wrangler smoke preview
-- `.github/workflows/release.yml`: production deploy to Cloudflare on `main`/`master` or manual dispatch
-- `.github/workflows/backup.yml`: nightly D1 export uploaded to R2 and stored as a workflow artifact
-
-## Data Protection and Ops
-
-- D1 Time Travel is your short-window rollback path
-- `.github/workflows/backup.yml` exports SQL backups to the `typeshift-backups` R2 bucket daily
-- `/api/v1/privacy/analytics/summary` is protected by `METRICS_TOKEN` in production
-- `/api/v1/admin/seed-bots` requires an allowlisted admin account plus `BOT_SEED_TOKEN` in production and upserts a capped set of uncertified bot leaderboard rows
-- Workers observability and delivery destinations are managed centrally by Ops
-- The private centralized `ops` service owns external uptime checks and the shared project dashboard; this repository does not run a separate Prometheus, Alertmanager, or Grafana stack
-- Legal routes are published at `/privacy-policy`, `/cookies`, and `/terms`
-
-## Word Data
-
-- `client/public/data/english-2-12.txt` is the broad alphabetical source dictionary used for fallback fills and domain-derived packs.
-- `client/public/data/english-frequency-10k.txt` is a cleaned ranked-frequency list derived from `first20hours/google-10000-english`, used for `top1k`, `top5k`, and `top10k`.
-- Admin users can inspect live pack counts and sample words from Profile -> Admin -> Pack QA.
-
-## Notes
-
-- Custom dictionaries stay local-first by design, so guests can use and customize the site without creating an account.
-- Register/login flows require Turnstile in production.
-- Game modes are deep-linkable under `/games/<mode-slug>`, for example `/games/sprint`, `/games/meteor`, and `/games/rhythm-chart`.
-
-### Central Ops deployment policy
-
-Production deployment must use the central entrypoint below. It downloads the
-Ops deployment runner over HTTPS, which applies current Ops-owned observability
-policy to an ephemeral config while preserving application bindings and existing
-log export destinations. If Ops is unavailable or validation fails, deployment
-stops. Direct production `wrangler deploy` and `opennextjs-cloudflare deploy`
-bypass this boundary and must not be used. Local preview and dry-run commands
-remain available. No telemetry settings or Ops credentials belong in this repo.
-
-```bash
-npm run deploy:worker
-```
+Custom dictionaries stay in the browser. The broad fallback dictionary is `client/public/data/english-2-12.txt`. The ranked list in `client/public/data/english-frequency-10k.txt` provides the top 1k, 5k, and 10k packs.

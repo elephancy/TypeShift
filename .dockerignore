@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!client/
+!client/**
+!server/
+!server/**
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/.env*
+**/.dev.vars*
+**/*.tsbuildinfo
+**/*.log
+**/*.test.ts

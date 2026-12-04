@@ -403,7 +403,7 @@ async function loadTournamentFromDatabase(tournamentId: string): Promise<Tournam
     `SELECT id, name
        FROM tournament_players
       WHERE tournament_id = $1
-      ORDER BY created_at ASC`,
+      ORDER BY seed_index ASC NULLS LAST, created_at ASC, id ASC`,
     [tournamentId],
   );
 
@@ -859,11 +859,11 @@ router.post("/tournament/create", async (req, res, next) => {
          VALUES ($1, $2, $3, $4, TO_TIMESTAMP($5 / 1000.0))`,
         [tournament.id, tournament.name, tournament.mode, tournament.status, tournament.createdAt],
       );
-      for (const player of tournament.players) {
+      for (const [seed, player] of tournament.players.entries()) {
         await client.query(
-          `INSERT INTO tournament_players (id, tournament_id, name)
-           VALUES ($1, $2, $3)`,
-          [player.id, tournament.id, player.name],
+          `INSERT INTO tournament_players (id, tournament_id, name, seed_index)
+           VALUES ($1, $2, $3, $4)`,
+          [player.id, tournament.id, player.name, seed],
         );
       }
       for (const match of tournament.matches) {
