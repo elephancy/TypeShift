@@ -112,4 +112,4 @@ jobs:
         run: docker compose up --build --wait --wait-timeout 90
 
       - name: Smoke test the web and API
-        run: bash scripts/smoke-check.sh http://127.0.0.1:3000
+        run: bash scripts/smoke-check.sh http://127.0.0.1:3000 || { docker compose logs --no-color api web; exit 1; }
