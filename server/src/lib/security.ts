@@ -117,6 +117,10 @@ export function createPasswordHash(password: string): { salt: string; hash: stri
 }
 
 export function verifyPasswordHash(password: string, salt: string, expectedHash: string): boolean {
+  if (/^[0-9a-f]{64}$/.test(expectedHash) && /^[0-9a-f]{32}$/.test(salt)) {
+    const candidate = crypto.pbkdf2Sync(password, Buffer.from(salt, "hex"), 100_000, 32, "sha256");
+    return safeTokenCompare(expectedHash, candidate.toString("hex"));
+  }
   const candidate = crypto.scryptSync(password, salt, 64).toString("hex");
   return safeTokenCompare(expectedHash, candidate);
 }

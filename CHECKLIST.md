@@ -1,7 +1,7 @@
 # Wanted Features Checklist
 
 Status key:
-- `[x]` implemented in the production Next/Cloudflare Worker path.
+- `[x]` implemented in the application.
 - `[~]` implemented with a scoped launch limitation called out in the item.
 - `[ ]` not implemented.
 
@@ -96,12 +96,12 @@ Status key:
 
 ## CI / Tests
 - [x] Automated server tests
-- [x] Worker API integration tests for account, leaderboard, privacy, friend, race, tournament, duel, and webhook flows
+- [x] Express API integration tests for accounts, leaderboards, challenges, and privacy
 - [x] Client strict typecheck gate
 - [x] CI workflow running tests + build
 
 ## Resume / CV Focus
-- [x] Cloudflare-first full-stack architecture: Next.js 15, React 19, OpenNext Workers, D1, R2, Turnstile, CI/CD, backup workflow
+- [x] Next.js and Express/Postgres containers, replay volume, Turnstile, CI, and D1/R2 migration tooling
 - [x] Real-time typing product surface: 21 game modes, deep-linked mode routes, custom dictionaries, replays, heatmaps, accessibility presets
 - [x] Security/privacy work: token-bound score submission, Turnstile auth, data export/deletion, privacy consent, aggregate analytics controls
 - [~] Browser e2e suite: planned as a dedicated Playwright pass once the local Node/WSL environment can run browser tooling

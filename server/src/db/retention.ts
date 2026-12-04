@@ -1,4 +1,5 @@
 import type pino from "pino";
+import { deleteQueuedReplayFiles } from "../lib/replays.js";
 import { config } from "../config.js";
 import { migrateDatabase } from "./migrate.js";
 import { isDatabaseOnline, setDatabaseOnline } from "./state.js";
@@ -13,8 +14,7 @@ async function ensureDatabaseReady(logger: pino.Logger): Promise<boolean> {
   const wasOnline = isDatabaseOnline();
   try {
     await pool.query("SELECT 1");
-    // Safe to run repeatedly and ensures tables exist if DB comes back after startup fallback.
-    await migrateDatabase();
+    if (!wasOnline) await migrateDatabase();
     setDatabaseOnline(true);
     if (!wasOnline) {
       logger.info("Database connectivity restored; switched API persistence to Postgres");
@@ -35,6 +35,12 @@ async function runRetentionPass(logger: pino.Logger): Promise<void> {
   const ready = await ensureDatabaseReady(logger);
   if (!ready) {
     return;
+  }
+
+  try {
+    await deleteQueuedReplayFiles();
+  } catch (error) {
+    logger.error({ err: error }, "Replay file cleanup failed");
   }
 
   const now = Date.now();

@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 import { config } from "./config.js";
 import { migrateDatabase } from "./db/migrate.js";
 import { pool } from "./db/pool.js";
+import { ensureReplayStorage } from "./lib/replays.js";
 import { setDatabaseOnline } from "./db/state.js";
 import { startRetentionWorker, stopRetentionWorker } from "./db/retention.js";
 
@@ -11,6 +12,7 @@ const logger = pino({ level: config.LOG_LEVEL });
 async function start() {
   let initialDbOnline = false;
   try {
+    await ensureReplayStorage();
     await migrateDatabase();
     initialDbOnline = true;
     logger.info("Database migration successful");
@@ -24,11 +26,10 @@ async function start() {
     logger.warn({ err: error }, "Database unavailable. Starting API in in-memory fallback mode");
   }
   setDatabaseOnline(initialDbOnline);
-  // Always run the worker so fallback mode can recover automatically when Postgres is back.
   startRetentionWorker(logger);
 
   const app = createApp(logger);
-  const server = app.listen(config.PORT, () => {
+  const server = app.listen(config.PORT, config.HOST, () => {
     logger.info(
       { port: config.PORT, mode: initialDbOnline ? "postgres" : "in-memory" },
       "TypeShift API online",

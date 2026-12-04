@@ -2,13 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   displayNameMeetsPolicy,
+  createPasswordHash,
   extractBearerToken,
   isReasonableScore,
   safeTokenCompare,
   signSessionToken,
   usernameMeetsPolicy,
+  verifyPasswordHash,
   verifySessionToken,
 } from "./security.js";
+
+test("imported D1 passwords and native Postgres passwords are both usable", () => {
+  const password = "ExistingPass123";
+  const salt = "0123456789abcdef0123456789abcdef";
+  const hash = "4da7c8e8e12a8275b98a2eced1765f9bff318142420041e117cf8e0a03cbbe36";
+  assert.equal(verifyPasswordHash(password, salt, hash), true);
+  assert.equal(verifyPasswordHash("WrongPass123", salt, hash), false);
+
+  const native = createPasswordHash(password);
+  assert.equal(verifyPasswordHash(password, native.salt, native.hash), true);
+});
 
 test("session token roundtrip preserves sid and mode", () => {
   const token = signSessionToken("d4f2cfb0-4d9b-4de1-b4b2-82a5bf30ed63", "time");

@@ -1,3 +1,4 @@
+import { getAuthedAccount } from "./platform.js";
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
@@ -204,7 +205,13 @@ router.post("/challenge/submit", async (req, res, next) => {
 
     const fingerprint = getRequestFingerprint(req);
     const scoreId = randomUUID();
-    const username = normalizeUsername(payload.username);
+    const accountToken = req.get("x-account-token");
+    const account = accountToken ? await getAuthedAccount(req, accountToken) : null;
+    if (accountToken && !account) return res.status(401).json({ error: "Invalid account session" });
+    if (account && account.handle.toLowerCase() !== normalizeUsername(payload.username).toLowerCase()) {
+      return res.status(403).json({ error: "Score username does not match your account" });
+    }
+    const username = account?.handle ?? normalizeUsername(payload.username);
     const points = pointsForChallengeScore(payload);
 
     if (!isDatabaseOnline()) {
@@ -268,9 +275,10 @@ router.post("/challenge/submit", async (req, res, next) => {
 
       await client.query(
         `INSERT INTO challenge_scores (
-           id, session_id, challenge_date, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, points
+           id, session_id, challenge_date, username, mode, wpm, raw, accuracy, errors, streak, duration_ms, points,
+           account_id, live_session_id, season_id
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $2::text::uuid, $14
          )`,
         [
           scoreId,
@@ -285,6 +293,8 @@ router.post("/challenge/submit", async (req, res, next) => {
           payload.streak,
           payload.durationMs,
           points,
+          account?.id ?? null,
+          getSeasonWindow(new Date(payload.challengeDate + "T12:00:00Z")).id,
         ],
       );
 
@@ -399,8 +409,8 @@ router.get("/season/leaderboard", async (req, res, next) => {
                 GREATEST(0, points + 50)::int AS points,
                 wpm
            FROM challenge_scores
-          WHERE created_at >= $1::timestamptz
-            AND created_at < $2::timestamptz
+          WHERE season_id = $4
+             OR (season_id IS NULL AND created_at >= $1::timestamptz AND created_at < $2::timestamptz)
        ),
        combined AS (
          SELECT username, points, wpm FROM base_scores
@@ -415,7 +425,7 @@ router.get("/season/leaderboard", async (req, res, next) => {
         GROUP BY username
         ORDER BY points DESC, best_wpm DESC, runs DESC, username ASC
         LIMIT $3`,
-      [startIso, endIso, limit],
+      [startIso, endIso, limit, season.id],
     );
 
     return res.json({

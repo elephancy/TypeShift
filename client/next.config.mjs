@@ -1,12 +1,10 @@
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-
-if (process.env.NODE_ENV !== "production") {
-  initOpenNextCloudflareForDev();
-}
+import { fileURLToPath } from "node:url";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  output: "standalone",
+  outputFileTracingRoot: fileURLToPath(new URL("..", import.meta.url)),
   async headers() {
     return [
       {

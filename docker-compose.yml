@@ -1,10 +1,72 @@
 services:
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_CONTROLLER_NAME: ${NEXT_PUBLIC_CONTROLLER_NAME:-TypeShift Local Development}
+        NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:-privacy@localhost}
+        NEXT_PUBLIC_CONTACT_ADDRESS: ${NEXT_PUBLIC_CONTACT_ADDRESS:-Local development}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-support@localhost}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
+        NEXT_PUBLIC_ADMIN_HANDLES: ${NEXT_PUBLIC_ADMIN_HANDLES:-}
+        NEXT_PUBLIC_SOCIAL_LIVE_ENABLED: "true"
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      API_ORIGIN: http://api:4000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,size=32m,noexec,nosuid,nodev
+      - /app/.next/cache:rw,size=128m,mode=1777,noexec,nosuid,nodev
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/typeshift}
+      REPLAY_STORAGE_DIR: /data/replays
+      JWT_SESSION_SECRET: ${JWT_SESSION_SECRET:-local-compose-secret-change-before-hosting}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-1x0000000000000000000000000000000AA}
+      ADMIN_HANDLES: ${ADMIN_HANDLES:-}
+      BOT_SEED_TOKEN: ${BOT_SEED_TOKEN:-}
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      ENFORCE_HTTPS: "false"
+      TRUST_PROXY_HOPS: "0"
+      METRICS_ENABLED: "false"
+    volumes:
+      - typeshift_replays:/data/replays
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,size=32m,noexec,nosuid,nodev
+
   postgres:
     image: postgres:16-alpine
-    container_name: typeshift-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -12,10 +74,11 @@ services:
     volumes:
       - typeshift_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d typeshift"]
-      interval: 10s
-      timeout: 5s
-      retries: 8
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d typeshift"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
 volumes:
   typeshift_pgdata:
+  typeshift_replays:

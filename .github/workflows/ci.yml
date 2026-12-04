@@ -21,8 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      NEXTJS_ENV: test
       JWT_SESSION_SECRET: ci-secret-change-me-before-production-123456789
+      NEXT_TELEMETRY_DISABLED: "1"
+      TYPESHIFT_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
       NEXT_PUBLIC_SITE_NAME: TypeShift Station
       NEXT_PUBLIC_SITE_URL: https://ci.typeshift.example
       NEXT_PUBLIC_CONTROLLER_NAME: TypeShift CI Entity
@@ -35,7 +36,19 @@ jobs:
       NEXT_PUBLIC_TELEMETRY_RETENTION_DAYS: "30"
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
       NEXT_PUBLIC_SOCIAL_LIVE_ENABLED: "true"
-      NEXT_PUBLIC_CLOUDFLARE_ONLY: "true"
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -46,19 +59,17 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      - name: Check deployment authorization regressions
+      - name: Check migration and shell scripts
         run: |
-          python3 .github/scripts/test_deploy_ci_proof.py
-          node --test .github/scripts/guarded_deploy.test.mjs
+          python3 -m unittest -v
+          for script in scripts/*.sh; do bash -n "$script"; done
+          docker compose config --quiet
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Create CI Wrangler config
-        run: cp client/wrangler.example.jsonc client/wrangler.jsonc
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
@@ -83,5 +94,22 @@ jobs:
           version: v11.3.1
           cleanup: true
 
-      - name: Build worker bundle
+      - name: Build Next.js and Express
         run: npm run build
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: typeshift_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and start the read-only app containers
+        run: docker compose up --build --wait --wait-timeout 90
+
+      - name: Smoke test the web and API
+        run: bash scripts/smoke-check.sh http://127.0.0.1:3000 || { docker compose logs --no-color api web; exit 1; }
