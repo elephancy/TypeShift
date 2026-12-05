@@ -1,0 +1,29 @@
+node_modules
+dist
+coverage
+.env
+.env.*
+!.env.example
+client/dist
+server/dist
+*.log
+
+client/.next
+*.tsbuildinfo
+playwright-report
+test-results
+NUL
+build-output.txt
+__pycache__/
+.npm-cache/
+.replays/
+
+# Local dependencies, build output, and data
+.venv/
+build/
+/datasets/
+
+# Local build and tooling artifacts
+.open-next/
+.wrangler/
+/client/wrangler.jsonc

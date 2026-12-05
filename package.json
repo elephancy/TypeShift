@@ -1,0 +1,23 @@
+{
+  "name": "typeshift-platform",
+  "private": true,
+  "version": "0.2.0",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w server && npm run build -w client",
+    "build:client": "npm run build -w client",
+    "test": "npm run test -w server && npm run test -w client",
+    "test:e2e": "npx playwright test",
+    "seed:bots": "node scripts/seed-bots.mjs",
+    "smoke:check": "bash ./scripts/smoke-check.sh",
+    "start": "npm run start -w client --",
+    "test:coverage": "npm run test -w server && npm run test:coverage -w client"
+  },
+  "overrides": {
+    "postcss": "8.5.28"
+  }
+}
