@@ -3,7 +3,9 @@ import { LegalShell } from "../../src/components/LegalShell";
 import { storageEntries } from "../../src/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Cookie and Storage Policy | TypeShift Station",
+  title: "Cookie and Storage Policy | TypeShift",
+  description: "Cookie and browser storage policy for TypeShift.",
+  alternates: { canonical: "/cookies" },
 };
 
 export default function CookiesPage() {

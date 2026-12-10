@@ -3,7 +3,9 @@ import { LegalShell } from "../../src/components/LegalShell";
 import { getLegalConfig } from "../../src/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Terms of Service | TypeShift Station",
+  title: "Terms of Service | TypeShift",
+  description: "Terms of service for TypeShift typing games, accounts, leaderboards, and replays.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {
