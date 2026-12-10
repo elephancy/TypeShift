@@ -9,12 +9,45 @@ export const metadata: Metadata = {
   description:
     "Practice typing with timed drills, creative game modes, replays and leaderboards. Explore TypeShift's typing arcade and training tools.",
   manifest: "/manifest.webmanifest",
+  openGraph: {
+    type: "website",
+    siteName: "TypeShift",
+    url: "https://typeshift.elfeel.me/",
+    title: "TypeShift | Typing Games and Practice",
+    description:
+      "Practice typing with timed drills, creative game modes, replays and leaderboards. Explore TypeShift's typing arcade and training tools.",
+    images: [{ url: "/logo.png", width: 512, height: 512, alt: "TypeShift" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "TypeShift | Typing Games and Practice",
+    description:
+      "Practice typing with timed drills, creative game modes, replays and leaderboards. Explore TypeShift's typing arcade and training tools.",
+    images: ["/logo.png"],
+  },
   icons: {
     icon: [
       { url: "/favicon.ico" },
       { url: "/logo.png", type: "image/png" },
     ],
     apple: [{ url: "/logo.png", type: "image/png" }],
+  },
+};
+
+const typeshiftStructuredData = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "TypeShift",
+  url: "https://typeshift.elfeel.me/",
+  applicationCategory: "GameApplication",
+  operatingSystem: "Web",
+  description:
+    "Practice typing with timed drills, creative game modes, replays and leaderboards.",
+  author: {
+    "@type": "Person",
+    "@id": "https://elfeel.me/#mahmoud-elfeel",
+    name: "Mahmoud Elfeel",
+    url: "https://elfeel.me",
   },
 };
 
@@ -34,6 +67,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="prefetch" href="/data/english-2-12.txt" />
       </head>
       <body suppressHydrationWarning>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(typeshiftStructuredData).replace(/</g, "\\u003c"),
+          }}
+        />
         <script
           src="https://challenges.cloudflare.com/turnstile/v0/api.js"
           async

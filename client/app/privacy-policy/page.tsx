@@ -3,7 +3,9 @@ import { LegalShell } from "../../src/components/LegalShell";
 import { analyticsEvents, getLegalConfig } from "../../src/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy | TypeShift Station",
+  title: "Privacy Policy | TypeShift",
+  description: "Privacy policy and data handling practices for TypeShift.",
+  alternates: { canonical: "/privacy-policy" },
 };
 
 export default function PrivacyPolicyPage() {
